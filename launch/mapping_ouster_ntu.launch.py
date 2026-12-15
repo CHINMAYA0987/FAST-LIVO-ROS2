@@ -39,6 +39,11 @@ def generate_launch_description():
     )
 
     # https://github.com/ros-navigation/navigation2/blob/1c68c212db01f9f75fcb8263a0fbb5dfa711bdea/nav2_bringup/launch/navigation_launch.py#L40
+    use_sim_time_arg = DeclareLaunchArgument(
+        "use_sim_time",
+        default_value="False",
+        description="Use /clock (play the bag with --clock). Needed for correct stamps: this port stamps outputs with now()",
+    )
     use_respawn_arg = DeclareLaunchArgument(
         'use_respawn', 
         default_value='True',
@@ -53,6 +58,7 @@ def generate_launch_description():
         avia_config_arg,
         camera_config_arg,
         use_respawn_arg,
+        use_sim_time_arg,
 
         # play ros2 bag
         # ExecuteProcess(
@@ -97,6 +103,8 @@ def generate_launch_description():
             name="laserMapping",
             parameters=[
                 avia_params_file,
+                {"use_sim_time": LaunchConfiguration("use_sim_time")},
+                camera_params_file,   # was missing: the node reads camera.* itself (as in mapping_aviz.launch.py)
             ],
             # https://docs.ros.org/en/humble/How-To-Guides/Getting-Backtraces-in-ROS-2.html
             prefix=[
@@ -112,6 +120,7 @@ def generate_launch_description():
             executable="rviz2",
             name="rviz2",
             arguments=["-d", rviz_config_file],
+            parameters=[{"use_sim_time": LaunchConfiguration("use_sim_time")}],
             output="screen"
         ),
     ])

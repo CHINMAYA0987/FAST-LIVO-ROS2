@@ -212,6 +212,12 @@ public:
 
   int feats_down_size_;
   int effct_feat_num_;
+  // diagnostics of the last LIO update (read by LIVMapper::logCovariance)
+  Eigen::Matrix<double, 6, 6> diag_HTH_ = Eigen::Matrix<double, 6, 6>::Zero();  // H^T R^-1 H, rot+pos
+  int diag_iters_ = 0;
+  double diag_mean_resid_ = 0.0;
+  double diag_mean_sigma_plane_ = 0.0;  // mean plane-uncertainty term of R_i
+  double diag_mean_sigma_point_ = 0.0;  // mean point-noise term n^T Sigma_p n of R_i
   std::vector<M3D> cross_mat_list_;
   std::vector<M3D> body_cov_list_;
   std::vector<pointWithVar> pv_list_;

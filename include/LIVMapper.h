@@ -21,6 +21,7 @@ which is included as part of this source code package.
 #include <tf2_ros/transform_broadcaster.h>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <nav_msgs/msg/path.hpp>
+#include <geometry_msgs/msg/pose_with_covariance_stamped.hpp>
 #include <vikit/camera_loader.h>
 
 class LIVMapper
@@ -37,6 +38,7 @@ public:
   void stateEstimationAndMapping();
   void handleVIO();
   void handleLIO();
+  void logCovariance(int stage);  // stage: 0 = after LIO update, 1 = after VIO update
   void savePCD();
   void processImu();
   
@@ -142,6 +144,8 @@ public:
   PointCloudXYZI::Ptr pcl_wait_save_intensity;
 
   ofstream fout_pre, fout_out, fout_pcd_pos, fout_points;
+  ofstream fout_cov;            // per-update state + covariance log (CSV)
+  string cov_log_path;          // param evo.cov_log_path ("" -> Log/result/<seq_name>_cov.csv)
 
   pcl::VoxelGrid<PointType> downSizeFilterSurf;
 
@@ -174,6 +178,10 @@ public:
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudEffect;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudMap;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pubOdomAftMapped;
+  // live covariance for visualisation (cov_viz): posterior after LIO (frame_id "camera_init|lio")
+  // and after VIO ("camera_init|vio"); covariance = 6x6 [x y z | rot] block of _state.cov
+  rclcpp::Publisher<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr pubPoseCov;
+  void publishPoseCov(int stage);
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pubPath;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudDyn;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudDynRmed;

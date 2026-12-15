@@ -216,7 +216,7 @@ Visualization Manager:
           Value: true
       Enabled: true
       Name: Odometry
-    - Alpha: 0
+    - Alpha: 1
       Buffer Length: 2
       Class: rviz_default_plugins/Path
       Color: 25; 255; 255
@@ -606,7 +606,7 @@ Visualization Manager:
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Reliable
-        Value: /left_camera/rectified/image
+        Value: /rgb_img
       Value: true
   Enabled: true
   Global Options:

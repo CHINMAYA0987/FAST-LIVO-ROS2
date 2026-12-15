@@ -98,6 +98,7 @@ void LIVMapper::readParameters(rclcpp::Node::SharedPtr& node) {
 
   try_declare.template operator()<std::string>("evo.seq_name", "01");
   try_declare.template operator()<bool>("evo.pose_output_en", false);
+  try_declare.template operator()<std::string>("evo.cov_log_path", "");
   try_declare.template operator()<double>("imu.gyr_cov", 1.0);
   try_declare.template operator()<double>("imu.acc_cov", 1.0);
   try_declare.template operator()<int>("imu.imu_int_frame", 30);
@@ -166,6 +167,7 @@ void LIVMapper::readParameters(rclcpp::Node::SharedPtr& node) {
 
   this->node->get_parameter("evo.seq_name", seq_name);
   this->node->get_parameter("evo.pose_output_en", pose_output_en);
+  this->node->get_parameter("evo.cov_log_path", cov_log_path);
   this->node->get_parameter("imu.gyr_cov", gyr_cov);
   this->node->get_parameter("imu.acc_cov", acc_cov);
   this->node->get_parameter("imu.imu_int_frame", imu_int_frame);
@@ -316,6 +318,128 @@ void LIVMapper::initializeFiles() {
   //                     std::ios::out);
   // fout_pre.open(DEBUG_FILE_DIR("mat_pre.txt"), std::ios::out);
   // fout_out.open(DEBUG_FILE_DIR("mat_out.txt"), std::ios::out);
+
+  // ---- state / covariance logger (one row per EKF prior and posterior) ----
+  if (cov_log_path.empty())
+    cov_log_path = std::string(ROOT_DIR) + "Log/result/" + seq_name + "_cov.csv";
+  fout_cov.open(cov_log_path, std::ios::out);
+  if (fout_cov.is_open()) {
+    fout_cov << "t,stage,px,py,pz,qx,qy,qz,qw,vx,vy,vz";
+    for (int i = 0; i < DIM_STATE; i++) fout_cov << ",P" << i << "_" << i;
+    // 3x3 blocks (upper triangle) for rotation (0..2) and position (3..5)
+    const char *blk[2] = {"Rot", "Pos"};
+    for (int b = 0; b < 2; b++)
+      for (int i = 0; i < 3; i++)
+        for (int j = i; j < 3; j++) fout_cov << "," << blk[b] << i << j;
+    // full 19x19 covariance, upper triangle
+    for (int i = 0; i < DIM_STATE; i++)
+      for (int j = i; j < DIM_STATE; j++) fout_cov << ",U" << i << "_" << j;
+    // per-update diagnostics (NaN when not applicable to the row's stage)
+    fout_cov << ",lio_n_raw,lio_n_down,lio_n_eff,lio_resid,lio_iters,lio_range"
+                ",lio_sig_plane,lio_sig_point"
+                ",vio_n_pts,vio_photo_err,img_mean,img_grad,vio_depth";
+    // information matrix Lambda (rot, pos, inv_expo: 7x7, upper triangle) used by
+    // the update:  P_post = (P_prior^-1 + Lambda)^-1   (Lambda zero-padded to 19x19)
+    //   LIO: Lambda = H^T R^-1 H (exposure row/col = 0) ; VIO: Lambda = H^T H / img_point_cov
+    for (int i = 0; i < 7; i++)
+      for (int j = i; j < 7; j++) fout_cov << ",L" << i << "_" << j;
+    fout_cov << "\n";
+    RCLCPP_INFO(this->node->get_logger(), "Covariance log: %s",
+                cov_log_path.c_str());
+  } else {
+    RCLCPP_ERROR(this->node->get_logger(), "Cannot open covariance log %s",
+                 cov_log_path.c_str());
+  }
+}
+
+// State vector order (common_lib.h, StatesGroup::operator-):
+//   0-2 rot (so3, rad) | 3-5 pos (m) | 6 inv_expo_time | 7-9 vel (m/s)
+//   10-12 bias_g | 13-15 bias_a | 16-18 gravity
+// stage: 0 = LIO posterior, 1 = VIO posterior, 2 = LIO prior, 3 = VIO prior
+// Publish pose + 6x6 covariance (ROS order x,y,z,rx,ry,rz) after an update, for RViz (cov_viz).
+// The update stage is encoded in header.frame_id: "camera_init|lio" or "camera_init|vio".
+void LIVMapper::publishPoseCov(int stage) {
+  if (!pubPoseCov) return;
+  geometry_msgs::msg::PoseWithCovarianceStamped m;
+  m.header.stamp = this->node->get_clock()->now();
+  m.header.frame_id = stage == 1 ? "camera_init|vio" : "camera_init|lio";
+  Eigen::Quaterniond q(_state.rot_end);
+  m.pose.pose.position.x = _state.pos_end(0);
+  m.pose.pose.position.y = _state.pos_end(1);
+  m.pose.pose.position.z = _state.pos_end(2);
+  m.pose.pose.orientation.x = q.x(); m.pose.pose.orientation.y = q.y();
+  m.pose.pose.orientation.z = q.z(); m.pose.pose.orientation.w = q.w();
+  const int idx[6] = {3, 4, 5, 0, 1, 2};  // state: rot 0-2, pos 3-5
+  for (int i = 0; i < 6; i++)
+    for (int j = 0; j < 6; j++) m.pose.covariance[6 * i + j] = _state.cov(idx[i], idx[j]);
+  pubPoseCov->publish(m);
+}
+
+void LIVMapper::logCovariance(int stage) {
+  if (!fout_cov.is_open()) return;
+  const auto &P = _state.cov;
+  Eigen::Quaterniond q(_state.rot_end);
+  fout_cov << std::setprecision(17) << LidarMeasures.last_lio_update_time
+           << std::setprecision(10) << "," << stage << ","
+           << _state.pos_end(0) << "," << _state.pos_end(1) << ","
+           << _state.pos_end(2) << "," << q.x() << "," << q.y() << ","
+           << q.z() << "," << q.w() << "," << _state.vel_end(0) << ","
+           << _state.vel_end(1) << "," << _state.vel_end(2);
+  for (int i = 0; i < DIM_STATE; i++) fout_cov << "," << P(i, i);
+  for (int b = 0; b < 2; b++)
+    for (int i = 0; i < 3; i++)
+      for (int j = i; j < 3; j++) fout_cov << "," << P(3 * b + i, 3 * b + j);
+  for (int i = 0; i < DIM_STATE; i++)
+    for (int j = i; j < DIM_STATE; j++) fout_cov << "," << P(i, j);
+
+  const char *NA = ",nan";
+  Eigen::Matrix<double, 7, 7> L = Eigen::Matrix<double, 7, 7>::Zero();
+  if (stage == 0) {  // LIO posterior
+    const auto &vm = *voxelmap_manager;
+    double rsum = 0.0;
+    int nd = vm.feats_down_body_ ? (int)vm.feats_down_body_->size() : 0;
+    for (int i = 0; i < nd; i++) {
+      const auto &p = vm.feats_down_body_->points[i];
+      rsum += std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z);
+    }
+    fout_cov << "," << (feats_undistort ? feats_undistort->size() : 0) << ","
+             << vm.feats_down_size_ << "," << vm.effct_feat_num_ << ","
+             << vm.diag_mean_resid_ << "," << vm.diag_iters_ << ","
+             << (nd > 0 ? rsum / nd : 0.0) << "," << vm.diag_mean_sigma_plane_ << ","
+             << vm.diag_mean_sigma_point_;
+    for (int k = 0; k < 5; k++) fout_cov << NA;
+    L.block<6, 6>(0, 0) = vm.diag_HTH_;
+  } else if (stage == 1) {  // VIO posterior
+    for (int k = 0; k < 8; k++) fout_cov << NA;
+    const auto &vm = *vio_manager;
+    double esum = 0.0, dsum = 0.0;
+    const auto &errs = vm.visual_submap->errors;
+    for (float e : errs) esum += e;
+    const auto &vps = vm.visual_submap->voxel_points;
+    for (auto *pt : vps) dsum += (pt->pos_ - _state.pos_end).norm();
+    double img_mean = std::numeric_limits<double>::quiet_NaN(), img_grad = img_mean;
+    if (!LidarMeasures.measures.empty() && !LidarMeasures.measures.back().img.empty()) {
+      cv::Mat g, gx, gy, mag;
+      const cv::Mat &im = LidarMeasures.measures.back().img;
+      if (im.channels() == 3) cv::cvtColor(im, g, cv::COLOR_BGR2GRAY); else g = im;
+      img_mean = cv::mean(g)[0];
+      cv::Sobel(g, gx, CV_32F, 1, 0, 3); cv::Sobel(g, gy, CV_32F, 0, 1, 3);
+      cv::magnitude(gx, gy, mag);
+      img_grad = cv::mean(mag)[0];
+    }
+    fout_cov << "," << vm.total_points << ","
+             << (errs.empty() ? 0.0 : esum / errs.size()) << "," << img_mean
+             << "," << img_grad << "," << (vps.empty() ? 0.0 : dsum / vps.size());
+    L = vm.H_T_H.block<7, 7>(0, 0) / vm.img_point_cov;
+  } else {  // priors
+    for (int k = 0; k < 13; k++) fout_cov << NA;
+  }
+  for (int i = 0; i < 7; i++)
+    for (int j = i; j < 7; j++) {
+      if (stage <= 1) fout_cov << "," << L(i, j); else fout_cov << NA;
+    }
+  fout_cov << "\n";
+  fout_cov.flush();
 }
 
 void LIVMapper::initializeSubscribersAndPublishers(
@@ -361,6 +485,8 @@ void LIVMapper::initializeSubscribersAndPublishers(
   pubOdomAftMapped = this->node->create_publisher<nav_msgs::msg::Odometry>(
       "/aft_mapped_to_init", 10);
   pubPath = this->node->create_publisher<nav_msgs::msg::Path>("/path", 10);
+  pubPoseCov = this->node->create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>(
+      "/livo/pose_cov", 100);
   plane_pub = this->node->create_publisher<visualization_msgs::msg::Marker>(
       "/planner_normal", 1);
   voxel_pub =
@@ -488,6 +614,7 @@ void LIVMapper::stateEstimationAndMapping() {
 }
 
 void LIVMapper::handleVIO() {
+  logCovariance(3);  // VIO prior
   euler_cur = RotMtoEuler(_state.rot_end);
   fout_pre << std::setw(20)
            << LidarMeasures.last_lio_update_time - _first_lidar_time << " "
@@ -545,9 +672,12 @@ void LIVMapper::handleVIO() {
            << _state.bias_g.transpose() << " " << _state.bias_a.transpose()
            << " " << V3D(_state.inv_expo_time, 0, 0).transpose() << " "
            << feats_undistort->points.size() << std::endl;
+  logCovariance(1);  // after VIO update
+  publishPoseCov(1);
 }
 
 void LIVMapper::handleLIO() {
+  logCovariance(2);  // LIO prior
   euler_cur = RotMtoEuler(_state.rot_end);
   fout_pre << setw(20) << LidarMeasures.last_lio_update_time - _first_lidar_time
            << " " << euler_cur.transpose() * 57.3 << " "
@@ -726,6 +856,8 @@ void LIVMapper::handleLIO() {
            << _state.bias_g.transpose() << " " << _state.bias_a.transpose()
            << " " << V3D(_state.inv_expo_time, 0, 0).transpose() << " "
            << feats_undistort->points.size() << std::endl;
+  logCovariance(0);  // after LIO update
+  publishPoseCov(0);
 }
 
 void LIVMapper::savePCD() {

@@ -440,6 +440,7 @@ void VoxelMapManager::StateEstimation(StatesGroup &state_propagat)
     VectorXd R_inv(effct_feat_num_);
     VectorXd meas_vec(effct_feat_num_);
     meas_vec.setZero();
+    double acc_sigma_plane = 0.0, acc_sigma_point = 0.0;  // diagnostics
     for (int i = 0; i < effct_feat_num_; i++)
     {
       auto &ptpl = ptpl_list_[i];
@@ -476,6 +477,8 @@ void VoxelMapManager::StateEstimation(StatesGroup &state_propagat)
       double sigma_l = J_nq * ptpl_list_[i].plane_var_ * J_nq.transpose();
 
       R_inv(i) = 1.0 / (0.001 + sigma_l + ptpl_list_[i].normal_.transpose() * var * ptpl_list_[i].normal_);
+      acc_sigma_plane += sigma_l;
+      acc_sigma_point += ptpl_list_[i].normal_.transpose() * var * ptpl_list_[i].normal_;
       // R_inv(i) = 1.0 / (sigma_l + ptpl_list_[i].normal_.transpose() * var * ptpl_list_[i].normal_);
 
       /*** calculate the Measuremnt Jacobian matrix H ***/
@@ -519,6 +522,11 @@ void VoxelMapManager::StateEstimation(StatesGroup &state_propagat)
           (I_STATE.block<DIM_STATE, DIM_STATE>(0, 0) - G.block<DIM_STATE, DIM_STATE>(0, 0)) * state_.cov.block<DIM_STATE, DIM_STATE>(0, 0);
       // total_distance += (_state.pos_end - position_last).norm();
       position_last_ = state_.pos_end;
+      diag_HTH_ = H_T_H.block<6, 6>(0, 0);
+      diag_iters_ = iterCount + 1;
+      diag_mean_resid_ = effct_feat_num_ > 0 ? total_residual / effct_feat_num_ : 0.0;
+      diag_mean_sigma_plane_ = effct_feat_num_ > 0 ? acc_sigma_plane / effct_feat_num_ : 0.0;
+      diag_mean_sigma_point_ = effct_feat_num_ > 0 ? acc_sigma_point / effct_feat_num_ : 0.0;
       geoQuat_ = tf::createQuaternionMsgFromRollPitchYaw(euler_cur(0), euler_cur(1), euler_cur(2));
 
       // VD(DIM_STATE) K_sum  = K.rowwise().sum();
