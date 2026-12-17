@@ -12,9 +12,12 @@ which is included as part of this source code package.
 
 #include "LIVMapper.h"
 
+#include <utils/pcd_writer.h>
+
 #include <vikit/camera_loader.h>
 
-#include <boost/filesystem.hpp>
+#include <cstdlib>
+#include <filesystem>
 
 using namespace Sophus;
 LIVMapper::LIVMapper(rclcpp::Node::SharedPtr& node, std::string node_name,
@@ -44,7 +47,6 @@ LIVMapper::LIVMapper(rclcpp::Node::SharedPtr& node, std::string node_name,
   pcl_wait_save_intensity.reset(new PointCloudXYZI());
   voxelmap_manager.reset(new VoxelMapManager(voxel_config, voxel_map));
   vio_manager.reset(new VIOManager());
-  root_dir = ROOT_DIR;
   initializeFiles();
   initializeComponents(this->node);  // initialize components errors
   path.header.stamp = this->node->now();
@@ -77,6 +79,7 @@ void LIVMapper::readParameters(rclcpp::Node::SharedPtr& node) {
                                                "/left_camera/image");
   try_declare.template operator()<bool>("common.enable_image_processing",
                                         false);
+  try_declare.template operator()<std::string>("common.output_dir", "");
 
   try_declare.template operator()<bool>("vio.normal_en", true);
   try_declare.template operator()<bool>("vio.inverse_composition_en", false);
@@ -143,6 +146,15 @@ void LIVMapper::readParameters(rclcpp::Node::SharedPtr& node) {
   this->node->get_parameter("common.img_topic", img_topic);
   this->node->get_parameter("common.enable_image_processing",
                             enable_image_processing);
+  this->node->get_parameter("common.output_dir", root_dir);
+  if (root_dir.empty()) {
+    const char* ros_home = std::getenv("ROS_HOME");
+    const char* home = std::getenv("HOME");
+    root_dir = ros_home ? std::string(ros_home)
+                        : std::string(home ? home : "/tmp") + "/.ros";
+    root_dir += "/fast_livo";
+  }
+  if (root_dir.back() != '/') root_dir += '/';
 
   this->node->get_parameter("vio.normal_en", normal_en);
   this->node->get_parameter("vio.inverse_composition_en",
@@ -237,6 +249,7 @@ void LIVMapper::initializeComponents(rclcpp::Node::SharedPtr& node) {
   vio_manager->patch_pyrimid_level = patch_pyrimid_level;
   vio_manager->exposure_estimate_en = exposure_estimate_en;
   vio_manager->colmap_output_en = colmap_output_en;
+  vio_manager->output_dir = root_dir;
   vio_manager->initializeVIO();
 
   p_imu->set_extrinsic(extT, extR);
@@ -256,12 +269,12 @@ void LIVMapper::initializeComponents(rclcpp::Node::SharedPtr& node) {
 }
 
 void LIVMapper::initializeFiles() {
-  namespace fs = boost::filesystem;
+  namespace fs = std::filesystem;
   // Define target directories for Colmap outputs and point clouds
   std::vector<std::string> target_dirs = {
-      std::string(ROOT_DIR) + "Log/Colmap/images",
-      std::string(ROOT_DIR) + "Log/Colmap/sparse/0",
-      std::string(ROOT_DIR) + "Log/PCD"};
+      root_dir + "Colmap/images",
+      root_dir + "Colmap/sparse/0",
+      root_dir + "PCD"};
 
   // Conditionally clear and recreate directories when both flags are enabled
   if (pcd_save_en && colmap_output_en) {
@@ -310,18 +323,22 @@ void LIVMapper::initializeFiles() {
     }
   }
   // if (colmap_output_en)
-  //   fout_points.open(std::string(ROOT_DIR) +
-  //   "Log/Colmap/sparse/0/points3D.txt",
+  //   fout_points.open(root_dir +
+  //   "Colmap/sparse/0/points3D.txt",
   //                    std::ios::out);
   // if (pcd_save_interval > 0)
-  //   fout_pcd_pos.open(std::string(ROOT_DIR) + "Log/PCD/scans_pos.json",
+  //   fout_pcd_pos.open(root_dir + "PCD/scans_pos.json",
   //                     std::ios::out);
-  // fout_pre.open(DEBUG_FILE_DIR("mat_pre.txt"), std::ios::out);
-  // fout_out.open(DEBUG_FILE_DIR("mat_out.txt"), std::ios::out);
+  // fout_pre.open(root_dir + "mat_pre.txt", std::ios::out);
+  // fout_out.open(root_dir + "mat_out.txt", std::ios::out);
 
   // ---- state / covariance logger (one row per EKF prior and posterior) ----
   if (cov_log_path.empty())
-    cov_log_path = std::string(ROOT_DIR) + "Log/result/" + seq_name + "_cov.csv";
+    cov_log_path = root_dir + "result/" + seq_name + "_cov.csv";
+  {
+    std::error_code ec;
+    fs::create_directories(fs::path(cov_log_path).parent_path(), ec);
+  }
   fout_cov.open(cov_log_path, std::ios::out);
   if (fout_cov.is_open()) {
     fout_cov << "t,stage,px,py,pz,qx,qy,qz,qw,vx,vy,vz";
@@ -730,13 +747,13 @@ void LIVMapper::handleLIO() {
     static int ocount = 0;
     std::ofstream outFile, evoFile;
     // if (!pos_opend) {
-    //   evoFile.open(std::string(ROOT_DIR) + "Log/result/" + seq_name + ".txt",
+    //   evoFile.open(root_dir + "result/" + seq_name + ".txt",
     //                std::ios::out);
     //   pos_opend = true;
     //   if (!evoFile.is_open())
     //     RCLCPP_ERROR(this->node->get_logger(), "open fail\n");
     // } else {
-    //   evoFile.open(std::string(ROOT_DIR) + "Log/result/" + seq_name + ".txt",
+    //   evoFile.open(root_dir + "result/" + seq_name + ".txt",
     //                std::ios::app);
     //   if (!evoFile.is_open())
     //     RCLCPP_ERROR(this->node->get_logger(), "open fail\n");
@@ -866,10 +883,9 @@ void LIVMapper::savePCD() {
        pcl_wait_save_intensity->points.size() > 0) &&
       pcd_save_interval < 0) {
     std::string raw_points_dir =
-        std::string(ROOT_DIR) + "Log/PCD/all_raw_points.pcd";
+        root_dir + "PCD/all_raw_points.pcd";
     std::string downsampled_points_dir =
-        std::string(ROOT_DIR) + "Log/PCD/all_downsampled_points.pcd";
-    pcl::PCDWriter pcd_writer;
+        root_dir + "PCD/all_downsampled_points.pcd";
 
     if (img_en) {
       pcl::PointCloud<pcl::PointXYZRGB>::Ptr downsampled_cloud(
@@ -880,14 +896,13 @@ void LIVMapper::savePCD() {
                                filter_size_pcd);
       voxel_filter.filter(*downsampled_cloud);
 
-      pcd_writer.writeBinary(raw_points_dir,
+      writeBinaryPcd(raw_points_dir,
                              *pcl_wait_save);  // Save the raw point cloud data
       std::cout << GREEN << "Raw point cloud data saved to: " << raw_points_dir
                 << " with point count: " << pcl_wait_save->points.size()
                 << RESET << std::endl;
 
-      pcd_writer.writeBinary(
-          downsampled_points_dir,
+      writeBinaryPcd(downsampled_points_dir,
           *downsampled_cloud);  // Save the downsampled point cloud data
       std::cout << GREEN << "Downsampled point cloud data saved to: "
                 << downsampled_points_dir
@@ -907,7 +922,7 @@ void LIVMapper::savePCD() {
         }
       }
     } else {
-      pcd_writer.writeBinary(raw_points_dir, *pcl_wait_save_intensity);
+      writeBinaryPcd(raw_points_dir, *pcl_wait_save_intensity);
       std::cout << GREEN << "Raw point cloud data saved to: " << raw_points_dir
                 << " with point count: "
                 << pcl_wait_save_intensity->points.size() << RESET << std::endl;
@@ -916,11 +931,12 @@ void LIVMapper::savePCD() {
 }
 
 void LIVMapper::run(rclcpp::Node::SharedPtr& node) {
-  rclcpp::Rate rate(5000);
+  // A plain sleep: on Jazzy rclcpp::Rate::sleep() throws once the context is shut
+  // down, which would skip savePCD() below.
   while (rclcpp::ok()) {
     rclcpp::spin_some(this->node);
     if (!sync_packages(LidarMeasures)) {
-      rate.sleep();
+      std::this_thread::sleep_for(std::chrono::microseconds(200));
       continue;
     }
     handleFirstFrame();
@@ -1612,19 +1628,17 @@ void LIVMapper::publish_frame_world(
     if ((pcl_wait_save->size() > 0 || pcl_wait_save_intensity->size() > 0) &&
         pcd_save_interval > 0 && scan_wait_num >= pcd_save_interval) {
       pcd_index++;
-      string all_points_dir(string(string(ROOT_DIR) + "Log/PCD/") +
+      string all_points_dir(string(root_dir + "PCD/") +
                             to_string(pcd_index) + string(".pcd"));
-      pcl::PCDWriter pcd_writer;
       if (pcd_save_en) {
         cout << "current scan saved to /PCD/" << all_points_dir << endl;
         if (img_en) {
-          pcd_writer.writeBinary(
-              all_points_dir,
+          writeBinaryPcd(all_points_dir,
               *pcl_wait_save);  // pcl::io::savePCDFileASCII(all_points_dir,
                                 // *pcl_wait_save);
           PointCloudXYZRGB().swap(*pcl_wait_save);
         } else {
-          pcd_writer.writeBinary(all_points_dir, *pcl_wait_save_intensity);
+          writeBinaryPcd(all_points_dir, *pcl_wait_save_intensity);
           PointCloudXYZI().swap(*pcl_wait_save_intensity);
         }
         Eigen::Quaterniond q(_state.rot_end);

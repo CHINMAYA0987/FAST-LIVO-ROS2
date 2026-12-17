@@ -1,0 +1,9 @@
+[submodule "utils/rpg_vikit_ros2_fisheye"]
+	path = utils/rpg_vikit_ros2_fisheye
+	url = https://github.com/Rhymer-Lcy/rpg_vikit_ros2_fisheye.git
+[submodule "utils/livox_ros_driver2"]
+	path = utils/livox_ros_driver2
+	url = https://github.com/Livox-SDK/livox_ros_driver2.git
+[submodule "utils/Sophus"]
+	path = utils/Sophus
+	url = https://github.com/strasdat/Sophus.git

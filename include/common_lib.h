@@ -21,8 +21,13 @@ which is included as part of this source code package.
 #include <sensor_msgs/msg/imu.hpp>
 #include <sophus/se3.hpp>
 #include <tf2_ros/transform_broadcaster.h>
+#if __has_include(<tf2/LinearMath/Transform.hpp>)  // Jazzy+
 #include <tf2/LinearMath/Transform.hpp>
 #include <tf2/LinearMath/Quaternion.hpp>
+#else  // Humble
+#include <tf2/LinearMath/Transform.h>
+#include <tf2/LinearMath/Quaternion.h>
+#endif
 
 using namespace std;
 // using namespace Eigen;   // avoid cmake error: reference to ‘Matrix’ is ambiguous
@@ -36,7 +41,6 @@ using namespace Sophus;
 #define SIZE_SMALL (100)
 #define VEC_FROM_ARRAY(v) v[0], v[1], v[2]
 #define MAT_FROM_ARRAY(v) v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8]
-#define DEBUG_FILE_DIR(name) (string(string(ROOT_DIR) + "Log/" + name))
 
 enum LID_TYPE
 {

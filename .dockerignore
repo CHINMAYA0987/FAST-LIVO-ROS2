@@ -1,0 +1,18 @@
+# Only what the Dockerfile needs; keeps the build context small.
+*
+!CMakeLists.txt
+!package.xml
+!include
+!src
+!launch
+!rviz
+!config
+!test
+!docker/entrypoint.sh
+!utils/Sophus/CMakeLists.txt
+!utils/Sophus/SophusConfig.cmake.in
+!utils/Sophus/cmake_modules
+!utils/Sophus/sophus
+!utils/rpg_vikit_ros2_fisheye/vikit_common
+!utils/rpg_vikit_ros2_fisheye/vikit_ros
+!utils/livox_ros_driver2/msg

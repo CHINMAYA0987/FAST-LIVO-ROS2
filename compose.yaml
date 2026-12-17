@@ -1,0 +1,100 @@
+# FAST-LIVO2 services. Every setting below can be changed through environment
+# variables or a .env file next to this one (see docs/docker.md):
+#
+#   ROS_DISTRO=humble|jazzy        DDS=fastdds|cyclonedds|zenoh
+#   FAST_LIVO_CONFIG=avia          FAST_LIVO_CONFIG_PATH=./config
+#   FAST_LIVO_OUTPUT_PATH=./output USE_SIM_TIME=false  ROS_DOMAIN_ID=0
+#
+# Other projects can reuse these services with:  include: [path/to/compose.yaml]
+
+name: fast-livo
+
+x-ros: &ros
+  network_mode: host
+  ipc: host
+  environment: &ros-env
+    DDS: ${DDS:-fastdds}
+    ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-0}
+
+x-build: &build
+  context: .
+  dockerfile: docker/Dockerfile
+  args:
+    ROS_DISTRO: ${ROS_DISTRO:-humble}
+    NATIVE_OPT: ${NATIVE_OPT:-OFF}
+
+services:
+  fast-livo:
+    <<: *ros
+    image: fast_livo:${ROS_DISTRO:-humble}
+    build:
+      <<: *build
+      target: deploy
+    volumes:
+      - ${FAST_LIVO_CONFIG_PATH:-./config}:/config:ro
+      - ${FAST_LIVO_OUTPUT_PATH:-./output}:/output
+    command:
+      - ros2
+      - launch
+      - fast_livo
+      - mapping.launch.py
+      - config:=${FAST_LIVO_CONFIG:-avia}
+      - output_dir:=/output
+      - use_sim_time:=${USE_SIM_TIME:-false}
+    depends_on:
+      zenoh-router:
+        condition: service_started
+        required: false   # only when the zenoh profile is enabled
+
+  # Needed only with DDS=zenoh:  docker compose --profile zenoh up
+  zenoh-router:
+    <<: *ros
+    image: fast_livo:${ROS_DISTRO:-humble}
+    profiles: [zenoh]
+    command: [ros2, run, rmw_zenoh_cpp, rmw_zenohd]
+    restart: unless-stopped
+
+  # RViz with the package's default view:  docker compose --profile viz up
+  rviz:
+    <<: *ros
+    image: fast_livo:${ROS_DISTRO:-humble}-dev
+    build:
+      <<: *build
+      target: dev
+    profiles: [viz]
+    environment:
+      <<: *ros-env
+      DISPLAY: ${DISPLAY:-:0}
+    volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix:ro
+      - .:/ws/src/fast_livo:ro
+    command: [rviz2, -d, /ws/src/fast_livo/rviz/default.rviz]
+
+  # Development shell with the repo mounted:  docker compose run --rm dev
+  dev:
+    <<: *ros
+    image: fast_livo:${ROS_DISTRO:-humble}-dev
+    build:
+      <<: *build
+      target: dev
+    profiles: [dev]
+    environment:
+      <<: *ros-env
+      DISPLAY: ${DISPLAY:-:0}
+    volumes:
+      - .:/ws/src/fast_livo
+      - /tmp/.X11-unix:/tmp/.X11-unix:ro
+      - dev-build:/ws/build
+      - dev-install:/ws/install
+      - dev-ccache:/ccache
+    stdin_open: true
+    tty: true
+
+# Per-distro build caches for the dev service, so builds survive container restarts.
+volumes:
+  dev-build:
+    name: fast-livo-build-${ROS_DISTRO:-humble}
+  dev-install:
+    name: fast-livo-install-${ROS_DISTRO:-humble}
+  dev-ccache:
+    name: fast-livo-ccache

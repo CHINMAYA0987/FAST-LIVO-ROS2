@@ -1,0 +1,45 @@
+{
+  "name": "fast_livo · ROS 2 Humble",
+  "build": {
+    "dockerfile": "../../docker/Dockerfile",
+    "context": "../..",
+    "target": "dev",
+    "args": {
+      "ROS_DISTRO": "humble"
+    }
+  },
+  "workspaceMount": "source=${localWorkspaceFolder},target=/ws/src/fast_livo,type=bind",
+  "workspaceFolder": "/ws/src/fast_livo",
+  "remoteUser": "ros",
+  "updateRemoteUserUID": true,
+  "runArgs": [
+    "--network=host",
+    "--ipc=host"
+  ],
+  "mounts": [
+    "source=fast-livo-build-humble,target=/ws/build,type=volume",
+    "source=fast-livo-install-humble,target=/ws/install,type=volume",
+    "source=fast-livo-ccache,target=/ccache,type=volume",
+    "source=/tmp/.X11-unix,target=/tmp/.X11-unix,type=bind"
+  ],
+  "containerEnv": {
+    "DISPLAY": "${localEnv:DISPLAY}",
+    "DDS": "${localEnv:DDS:fastdds}",
+    "ROS_DOMAIN_ID": "${localEnv:ROS_DOMAIN_ID:0}"
+  },
+  "postCreateCommand": "sudo chown ros: /ws/build /ws/install /ccache",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-vscode.cpptools",
+        "ms-vscode.cmake-tools",
+        "ms-python.python",
+        "redhat.vscode-yaml"
+      ],
+      "settings": {
+        "C_Cpp.default.compileCommands": "/ws/build/compile_commands.json",
+        "cmake.configureOnOpen": false
+      }
+    }
+  }
+}
