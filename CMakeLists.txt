@@ -1,218 +1,142 @@
-cmake_minimum_required(VERSION 3.10)
+cmake_minimum_required(VERSION 3.16)
 project(fast_livo)
 
-find_package(fmt REQUIRED)
-find_package(Boost REQUIRED COMPONENTS filesystem system)
-
-set(CMAKE_BUILD_TYPE "Release")
-message(STATUS "Build Type: ${CMAKE_BUILD_TYPE}")
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Set common compile options
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -pthread -fexceptions")
+# -march=native gives the best speed, but the binary (and every library it shares
+# Eigen types with, e.g. vikit) must then run on the CPU it was built on.
+option(FAST_LIVO_NATIVE_OPT "Optimize for the build machine's CPU (-march=native)" ON)
+option(FAST_LIVO_INSTALL_CONFIG "Install the preset YAML files into share/" ON)
 
-# Specific settings for Debug build
-set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -O0 -g")
-
-# Detect CPU architecture
-message(STATUS "Current CPU architecture: ${CMAKE_SYSTEM_PROCESSOR}")
-
-# Specific settings for Release build
+add_compile_options(-pthread -fexceptions)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm|aarch64|ARM|AARCH64)")
-  if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
-    # 64-bit ARM optimizations (e.g., RK3588 and Jetson Orin NX)
-    set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -O3 -mcpu=native -mtune=native -ffast-math")
-    message(STATUS "Using 64-bit ARM optimizations: -O3 -mcpu=native -mtune=native -ffast-math")
-  else()
-    # 32-bit ARM optimizations with NEON support
-    set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -O3 -mcpu=native -mtune=native -mfpu=neon -ffast-math")
-    message(STATUS "Using 32-bit ARM optimizations: -O3 -mcpu=native -mtune=native -mfpu=neon -ffast-math")
-  endif()
-  add_definitions(-DARM_ARCH)
+  add_compile_definitions(ARM_ARCH)
+  set(_arch_flags -mcpu=native -mtune=native)
 else()
-  # x86-64 (Intel/AMD) optimizations
-  set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -O3 -march=native -mtune=native -funroll-loops") #-flto
-  message(STATUS "Using general x86 optimizations: -O3 -march=native -mtune=native -funroll-loops") 
-  add_definitions(-DX86_ARCH)
+  add_compile_definitions(X86_ARCH)
+  set(_arch_flags -march=native -mtune=native)
 endif()
+if(FAST_LIVO_NATIVE_OPT)
+  add_compile_options("$<$<CONFIG:Release>:${_arch_flags}>")
+endif()
+add_compile_options("$<$<CONFIG:Release>:-O3;-funroll-loops>")
 
-# Define project root directory
-add_definitions(-DROOT_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/\")
-
-# Detect CPU core count for potential multithreading optimization
 include(ProcessorCount)
 ProcessorCount(N)
-message(STATUS "Processor count: ${N}")
-
-# Set the number of cores for multithreading
 if(N GREATER 4)
-  math(EXPR PROC_NUM "4")
-  add_definitions(-DMP_EN -DMP_PROC_NUM=${PROC_NUM})
-  message(STATUS "Multithreading enabled. Cores: ${PROC_NUM}")
-elseif(N GREATER 1)
-  math(EXPR PROC_NUM "${N}")
-  add_definitions(-DMP_EN -DMP_PROC_NUM=${PROC_NUM})
-  message(STATUS "Multithreading enabled. Cores: ${PROC_NUM}")
+  set(N 4)
+endif()
+if(N GREATER 1)
+  add_compile_definitions(MP_EN MP_PROC_NUM=${N})
 else()
-  add_definitions(-DMP_PROC_NUM=1)
-  message(STATUS "Single core detected. Multithreading disabled.")
+  add_compile_definitions(MP_PROC_NUM=1)
 endif()
 
-# Check for OpenMP support
-find_package(OpenMP QUIET)
-if(OpenMP_CXX_FOUND)
-  message(STATUS "OpenMP found")
-  add_compile_options(${OpenMP_CXX_FLAGS})
-else()
-  message(STATUS "OpenMP not found, proceeding without it")
-endif()
-
-# Check for mimalloc support
-find_package(mimalloc QUIET)
-if(mimalloc_FOUND)
-  message(STATUS "mimalloc found")
-else()
-  message(STATUS "mimalloc not found, proceeding without it")
-endif()
-
-# Find ament and required dependencies
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
-find_package(rclpy REQUIRED)
+find_package(rcpputils REQUIRED)
+find_package(builtin_interfaces REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(visualization_msgs REQUIRED)
-find_package(pcl_ros REQUIRED)
-find_package(pcl_conversions REQUIRED)
+find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
+find_package(tf2_geometry_msgs REQUIRED)
+find_package(cv_bridge REQUIRED)
+find_package(image_transport REQUIRED)
+find_package(pcl_conversions REQUIRED)
 find_package(livox_ros_driver2 REQUIRED)
 find_package(vikit_common REQUIRED)
 find_package(vikit_ros REQUIRED)
-find_package(cv_bridge REQUIRED)
-find_package(image_transport REQUIRED)
 find_package(Eigen3 REQUIRED)
-find_package(PCL REQUIRED)
-find_package(OpenCV REQUIRED)
+find_package(PCL REQUIRED COMPONENTS common filters)
+find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs)
 find_package(Sophus REQUIRED)
-find_package(Boost REQUIRED COMPONENTS thread)
+find_package(fmt REQUIRED)
+find_package(Boost REQUIRED)
+find_package(OpenMP REQUIRED)
 
-# Include directories for dependencies
-include_directories(
-  ${EIGEN3_INCLUDE_DIR}
-  ${PCL_INCLUDE_DIRS}
-  ${OpenCV_INCLUDE_DIRS}
-  ${Sophus_INCLUDE_DIRS}
-  ${vikit_common_INCLUDE_DIRS}
-  ${vikit_ros_INCLUDE_DIRS}
-  include
-)
-
-set(dependencies
+set(ros_dependencies
   rclcpp
-  rclpy
+  rcpputils
+  builtin_interfaces
   geometry_msgs
   nav_msgs
   sensor_msgs
   visualization_msgs
+  tf2
+  tf2_ros
+  tf2_geometry_msgs
   cv_bridge
+  image_transport
+  pcl_conversions
+  livox_ros_driver2
   vikit_common
   vikit_ros
-  image_transport
-  pcl_ros
-  pcl_conversions
-  tf2_ros
-  livox_ros_driver2
 )
 
-set(COMMON_DEPENDENCIES OpenMP::OpenMP_CXX)
-
-# link_directories(${COMMON_DEPENDENCIES}
-#   ${vikit_common_LIBRARIES}/libvikit_common.so
-#   ${vikit_ros_LIBRARIES}/libvikit_ros.so
-# )
-
-# Add libraries
-add_library(vio src/vio.cpp src/frame.cpp src/visual_point.cpp)
-add_library(lio src/voxel_map.cpp)
-add_library(pre src/preprocess.cpp)
-add_library(imu_proc src/IMU_Processing.cpp)
-add_library(laser_mapping src/LIVMapper.cpp)
-add_library(utils src/utils.cpp)
-
-ament_target_dependencies(vio ${dependencies} )
-ament_target_dependencies(lio ${dependencies})
-ament_target_dependencies(pre ${dependencies})
-ament_target_dependencies(imu_proc ${dependencies})
-ament_target_dependencies(laser_mapping ${dependencies})
-
-# linking libraries or executables to public dependencies
-target_link_libraries(laser_mapping 
-    # was ${CMAKE_SOURCE_DIR}/../../install/...: only works if this repo sits directly in <ws>/src.
-    # Derive the paths from where find_package() found vikit instead (works for any layout / symlinks).
-    ${vikit_common_DIR}/../../../lib/libvikit_common.so
-    ${vikit_ros_DIR}/../../../lib/libvikit_ros.so
-    ${COMMON_DEPENDENCIES}
+add_library(${PROJECT_NAME}_core SHARED
+  src/frame.cpp
+  src/IMU_Processing.cpp
+  src/LIVMapper.cpp
+  src/preprocess.cpp
+  src/utils.cpp
+  src/vio.cpp
+  src/visual_point.cpp
+  src/voxel_map.cpp
 )
-target_link_libraries(vio ${COMMON_DEPENDENCIES})
-target_link_libraries(lio utils ${COMMON_DEPENDENCIES})
-target_link_libraries(pre ${COMMON_DEPENDENCIES})
-target_link_libraries(imu_proc ${COMMON_DEPENDENCIES})
-
-# Add the main executable
-add_executable(fastlivo_mapping src/main.cpp)
-
-ament_target_dependencies(fastlivo_mapping ${dependencies})
-
-# Link libraries to the executable
-target_link_libraries(fastlivo_mapping
-  laser_mapping
-  vio
-  lio
-  pre
-  imu_proc
+target_include_directories(${PROJECT_NAME}_core PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  ${PCL_INCLUDE_DIRS}
+  # vikit's exported targets point at the wrong include directory
+  ${vikit_common_INCLUDE_DIRS}
+  ${vikit_ros_INCLUDE_DIRS}
+)
+target_compile_definitions(${PROJECT_NAME}_core PUBLIC ${PCL_DEFINITIONS})
+ament_target_dependencies(${PROJECT_NAME}_core ${ros_dependencies})
+target_link_libraries(${PROJECT_NAME}_core
+  vikit_common::vikit_common
+  vikit_ros::vikit_ros
+  Eigen3::Eigen
+  Sophus::Sophus
+  fmt::fmt
+  Boost::boost
+  OpenMP::OpenMP_CXX
   ${PCL_LIBRARIES}
   ${OpenCV_LIBRARIES}
-  ${Sophus_LIBRARIES}
-  ${Boost_LIBRARIES}
-  fmt::fmt
-  Boost::filesystem
 )
 
-# Link mimalloc if found
-if(mimalloc_FOUND)
-  target_link_libraries(fastlivo_mapping mimalloc)
+add_executable(fastlivo_mapping src/main.cpp)
+target_link_libraries(fastlivo_mapping ${PROJECT_NAME}_core)
+
+install(TARGETS ${PROJECT_NAME}_core
+  LIBRARY DESTINATION lib
+  ARCHIVE DESTINATION lib
+)
+install(TARGETS fastlivo_mapping DESTINATION lib/${PROJECT_NAME})
+install(DIRECTORY launch rviz DESTINATION share/${PROJECT_NAME})
+if(FAST_LIVO_INSTALL_CONFIG)
+  install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
 endif()
 
-# Install the executable
-install(TARGETS
-  fastlivo_mapping
-  DESTINATION lib/${PROJECT_NAME}
-)
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  find_package(launch_testing_ament_cmake REQUIRED)
 
-install(
-  DIRECTORY config launch rviz_cfg
-  DESTINATION share/${PROJECT_NAME}
-)
+  find_package(PCL REQUIRED COMPONENTS io)
+  ament_add_gtest(test_math_utils test/test_math_utils.cpp)
+  target_link_libraries(test_math_utils ${PROJECT_NAME}_core)
+  ament_add_gtest(test_pcd_writer test/test_pcd_writer.cpp)
+  target_link_libraries(test_pcd_writer ${PROJECT_NAME}_core ${PCL_IO_LIBRARIES})
 
-# Export dependencies
-ament_export_dependencies(
-  rclcpp
-  rclpy
-  geometry_msgs
-  nav_msgs
-  sensor_msgs
-  pcl_ros
-  pcl_conversions
-  tf2_ros
-  livox_ros_driver2
-  Eigen3
-  PCL
-  OpenCV 
-  Sophus
-)
+  add_launch_test(test/test_node_startup.py TIMEOUT 120)
+endif()
 
 ament_package()

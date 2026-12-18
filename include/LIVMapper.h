@@ -16,7 +16,11 @@ which is included as part of this source code package.
 #include "IMU_Processing.h"
 #include "vio.h"
 #include "preprocess.h"
+#if __has_include(<cv_bridge/cv_bridge.hpp>)
+#include <cv_bridge/cv_bridge.hpp>
+#else
 #include <cv_bridge/cv_bridge.h>
+#endif
 #include <image_transport/image_transport.hpp>
 #include <tf2_ros/transform_broadcaster.h>
 #include <geometry_msgs/msg/transform_stamped.hpp>
@@ -72,7 +76,7 @@ public:
   SLAM_MODE slam_mode_;
   std::unordered_map<VOXEL_LOCATION, VoxelOctoTree *> voxel_map;
   
-  string root_dir;
+  string root_dir;  // param common.output_dir; all logs / PCD / Colmap output go here
   string lid_topic, imu_topic, seq_name, img_topic;
   V3D extT;
   M3D extR;
@@ -145,7 +149,7 @@ public:
 
   ofstream fout_pre, fout_out, fout_pcd_pos, fout_points;
   ofstream fout_cov;            // per-update state + covariance log (CSV)
-  string cov_log_path;          // param evo.cov_log_path ("" -> Log/result/<seq_name>_cov.csv)
+  string cov_log_path;          // param evo.cov_log_path ("" -> <output_dir>/result/<seq_name>_cov.csv)
 
   pcl::VoxelGrid<PointType> downSizeFilterSurf;
 

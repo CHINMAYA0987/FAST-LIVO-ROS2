@@ -1,54 +1,54 @@
 <?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>fast_livo</name>
-  <version>0.0.0</version>
-
+  <version>2.0.0</version>
   <description>
-    This is a modified version of LOAM which is original algorithm
-    is described in the following paper:
-    J. Zhang and S. Singh. LOAM: Lidar Odometry and Mapping in Real-time.
-      Robotics: Science and Systems Conference (RSS). Berkeley, CA, July 2014.
+    FAST-LIVO2: fast, direct LiDAR-inertial-visual odometry, ported to ROS 2 Humble and Jazzy.
   </description>
 
-  <maintainer email="dev@livoxtech.com">claydergc</maintainer>
+  <maintainer email="zhengcr@connect.hku.hk">Chunran Zheng</maintainer>
+  <license>GPL-2.0-only</license>
 
-  <license>BSD</license>
+  <url type="website">https://github.com/hku-mars/FAST-LIVO2</url>
+  <author email="zhengcr@connect.hku.hk">Chunran Zheng</author>
 
-  <author email="zhangji@cmu.edu">Ji Zhang</author>
-  
   <buildtool_depend>ament_cmake</buildtool_depend>
 
-  <build_depend>rclcpp</build_depend>
-  <build_depend>rclpy</build_depend>
-  <build_depend>sensor_msgs</build_depend>
-  <build_depend>geometry_msgs</build_depend>
-  <build_depend>visualization_msgs</build_depend>
-  <build_depend>nav_msgs</build_depend>
-  <build_depend>std_msgs</build_depend>
-  <build_depend>tf2_ros</build_depend>
-  <build_depend>pcl_ros</build_depend>
+  <depend>rclcpp</depend>
+  <depend>rcpputils</depend>
+  <depend>builtin_interfaces</depend>
+  <depend>geometry_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>visualization_msgs</depend>
+  <depend>tf2</depend>
+  <depend>tf2_ros</depend>
+  <depend>tf2_geometry_msgs</depend>
+  <depend>cv_bridge</depend>
+  <depend>image_transport</depend>
+  <depend>livox_ros_driver2</depend>
+  <depend>vikit_common</depend>
+  <depend>vikit_ros</depend>
+
   <build_depend>pcl_conversions</build_depend>
-  <build_depend>livox_ros_driver2</build_depend>
-  <build_depend>vikit_common</build_depend>
-  <build_depend>vikit_ros</build_depend>
-  <build_depend>cv_bridge</build_depend>
-  <build_depend>image_transport</build_depend>
-  <build_depend>libopencv-dev</build_depend>
+  <build_depend>eigen</build_depend>
+  <build_depend>boost</build_depend>
+  <build_depend>fmt</build_depend>
+  <!-- Sophus is built from utils/Sophus (see docs/installation.md). -->
 
-  <exec_depend>cv_bridge</exec_depend>
-  <exec_depend>image_transport</exec_depend>
-  <exec_depend>libopencv-dev</exec_depend>
-  <exec_depend>sensor_msgs</exec_depend>
-  <exec_depend>std_msgs</exec_depend>
+  <depend>libpcl-all-dev</depend>
+  <depend>libopencv-dev</depend>
 
-  <member_of_group>rosidl_interface_packages</member_of_group>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
 
-  <test_depend>ament_lint_auto</test_depend>
-  <test_depend>ament_lint_common</test_depend>
+  <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>launch_testing</test_depend>
+  <test_depend>launch_testing_ament_cmake</test_depend>
+  <test_depend>launch_testing_ros</test_depend>
 
   <export>
     <build_type>ament_cmake</build_type>
-    <!-- https://github.com/ros-perception/image_transport_tutorials/blob/humble/package.xml -->
-    <!-- <image_transport plugin="${prefix}/resized_plugins.xml"/> -->
   </export>
 </package>
